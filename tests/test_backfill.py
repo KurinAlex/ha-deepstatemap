@@ -231,6 +231,56 @@ async def test_backfill_before_existing_statistics(
     assert _sums(liberated) == [-195, -95, 5]
 
 
+async def test_backfill_replaces_statistics_without_sum(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    mock_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test statistics recorded while the sensors were measurements are replaced.
+
+    Version 1.0 recorded the means of the sensors, without a sum, so the
+    change between periods could not be shown; the history is imported again
+    with sums.
+    """
+    mock_config_entry.add_to_hass(hass)
+    entity_registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        f"{mock_config_entry.entry_id}_liberated_area",
+        suggested_object_id="deepstatemap_liberated_area",
+        config_entry=mock_config_entry,
+    )
+    async_import_statistics(
+        hass,
+        StatisticMetaData(
+            mean_type=StatisticMeanType.ARITHMETIC,
+            has_sum=False,
+            name=None,
+            source="recorder",
+            statistic_id=LIBERATED,
+            unit_class="area",
+            unit_of_measurement="km²",
+        ),
+        [
+            {"start": start, "mean": value, "min": value, "max": value}
+            for start, value in zip(STARTS, [41000, 41100, 41200], strict=True)
+        ],
+    )
+    await async_wait_recording_done(hass)
+
+    await _setup(hass, mock_config_entry)
+
+    liberated = (await _statistics(hass, LIBERATED))[LIBERATED]
+    assert _starts(liberated) == STARTS
+    assert _states(liberated) == [41100, 41200, 41479.22]
+    assert _sums(liberated) == [-379.22, -279.22, 0]
+
+    issues = await get_instance(hass).async_add_executor_job(validate_statistics, hass)
+    assert not any(issues.values())
+
+
 async def test_backfill_runs_once(
     recorder_mock: Recorder,
     hass: HomeAssistant,

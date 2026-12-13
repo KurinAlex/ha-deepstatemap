@@ -21,7 +21,9 @@ stopped, and a sensor enabled later is backfilled without new requests.
 The import is idempotent: rows are only written for hours before the earliest
 statistics the recorder already has for an entity, and an entity whose
 statistics already start at the first version of the map is skipped, so a
-restart after a completed backfill costs one database query.
+restart after a completed backfill costs one database query. Statistics
+without a sum, recorded while the sensors were measurements (version 1.0), are
+cleared and imported again with sums.
 """
 
 from __future__ import annotations
@@ -32,11 +34,7 @@ from functools import partial
 from typing import Any
 
 from homeassistant.components.recorder import DOMAIN as RECORDER_DOMAIN
-from homeassistant.components.recorder import (
-    EVENT_RECORDER_5MIN_STATISTICS_GENERATED,
-    Recorder,
-    get_instance,
-)
+from homeassistant.components.recorder import Recorder, get_instance
 from homeassistant.components.recorder.models import (
     StatisticData,
     StatisticMeanType,
@@ -49,7 +47,11 @@ from homeassistant.components.recorder.statistics import (
     get_metadata,
     statistics_during_period,
 )
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, Platform
+from homeassistant.const import (
+    ATTR_UNIT_OF_MEASUREMENT,
+    EVENT_RECORDER_5MIN_STATISTICS_GENERATED,
+    Platform,
+)
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
@@ -309,10 +311,27 @@ async def _async_backfill(
         None,
         {"sum"},
     )
+    # Statistics without a sum were recorded while the sensors were
+    # measurements (version 1.0): the change between periods cannot be told
+    # from them, so they are replaced by the history with sums.
+    without_sum = sorted(
+        statistic_id
+        for statistic_id, rows in existing.items()
+        if statistic_id in targets and rows and rows[0].get("sum") is None
+    )
+    if without_sum:
+        LOGGER.info(
+            "Replacing the statistics of %s, recorded without a sum by an older "
+            "version, with the history of the map",
+            ", ".join(without_sum),
+        )
+        recorder.async_clear_statistics(without_sum)
+        await recorder.async_block_till_done()
+
     pending = {
         statistic_id: target
         for statistic_id, target in targets.items()
-        if not existing.get(statistic_id)
+        if not existing.get(statistic_id) or statistic_id in without_sum
     }
     if not pending:
         LOGGER.debug("Historical statistics are already backfilled")
