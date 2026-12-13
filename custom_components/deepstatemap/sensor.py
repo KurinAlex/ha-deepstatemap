@@ -54,16 +54,18 @@ def status_description(
             translation_key=translation_key,
             device_class=SensorDeviceClass.AREA,
             native_unit_of_measurement=NATIVE_UNITS[metric],
-            # A state class gives the sensor long-term statistics, which the
-            # history backfill fills in for every version of the map.
-            state_class=SensorStateClass.MEASUREMENT,
+            # A total (which can go up and down) gives the sensor long-term
+            # statistics with a sum, so statistics cards can show how much it
+            # changed per period. The history backfill fills them in for
+            # every version of the map.
+            state_class=SensorStateClass.TOTAL,
             suggested_display_precision=0,
         )
     return SensorEntityDescription(
         key=key,
         translation_key=translation_key,
         native_unit_of_measurement=NATIVE_UNITS[metric],
-        state_class=SensorStateClass.MEASUREMENT,
+        state_class=SensorStateClass.TOTAL,
         suggested_display_precision=2,
     )
 

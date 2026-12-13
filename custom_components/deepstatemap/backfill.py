@@ -4,7 +4,15 @@ The recorder only keeps what it has seen since the entities were created. On
 setup, every earlier version of the map (since April 2022) is imported into
 each status sensor's own long-term statistics (statistic ID = entity ID): one
 hourly row at the hour a version was published (the newest version of that
-hour wins), so history graphs and statistics cards reach back to the start.
+hour wins), so statistics cards reach back to the start.
+
+The sensors are totals: their statistics hold the state and a sum of every
+change since the recorder first saw the sensor (sum = state - base, where the
+base is the state the recorder started at). The imported sums use the same
+base, taken from the recorder's own earliest statistics of the sensor, so the
+change from the imported history to what the recorder compiles is right. A new
+sensor has no statistics until the recorder's next 5-minute compile, so the
+backfill waits for it.
 
 The area data of each version is a separate request (~1,800 of them), so the
 responses are kept in a local store: an interrupted backfill resumes where it
@@ -24,7 +32,11 @@ from functools import partial
 from typing import Any
 
 from homeassistant.components.recorder import DOMAIN as RECORDER_DOMAIN
-from homeassistant.components.recorder import get_instance
+from homeassistant.components.recorder import (
+    EVENT_RECORDER_5MIN_STATISTICS_GENERATED,
+    Recorder,
+    get_instance,
+)
 from homeassistant.components.recorder.models import (
     StatisticData,
     StatisticMeanType,
@@ -38,7 +50,7 @@ from homeassistant.components.recorder.statistics import (
     statistics_during_period,
 )
 from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
@@ -103,7 +115,7 @@ def _earliest_rows(
     earliest: dict[str, StatisticsRow] = {}
     for period in ("hour", "5minute"):
         found = statistics_during_period(
-            hass, start, None, statistic_ids, period, None, {"mean"}
+            hass, start, None, statistic_ids, period, None, {"state", "sum"}
         )
         for statistic_id, rows in found.items():
             if rows and (
@@ -112,6 +124,32 @@ def _earliest_rows(
             ):
                 earliest[statistic_id] = rows[0]
     return earliest
+
+
+async def _async_wait_for_statistics(
+    hass: HomeAssistant,
+    recorder: Recorder,
+    compiled: asyncio.Event,
+    start: datetime,
+    statistic_ids: set[str],
+) -> dict[str, StatisticsRow]:
+    """Return the earliest statistics row of every sensor, once all have one.
+
+    Waits for the recorder's 5-minute compiles until it has compiled the
+    statistics of every sensor at least once.
+    """
+    while True:
+        compiled.clear()  # A compile during the query is not missed.
+        earliest = await recorder.async_add_executor_job(
+            _earliest_rows, hass, start, statistic_ids
+        )
+        if statistic_ids <= earliest.keys():
+            return earliest
+        LOGGER.debug(
+            "Waiting for the recorder to compile the statistics of %s",
+            ", ".join(sorted(statistic_ids - earliest.keys())),
+        )
+        await compiled.wait()
 
 
 async def _async_fetch_areas(
@@ -192,8 +230,12 @@ def _build_statistics(
     unit: str,
     hourly: list[tuple[datetime, list[Area]]],
     cutoff: datetime,
+    base: float,
 ) -> list[StatisticData]:
-    """Build the statistics rows to import for one sensor."""
+    """Build the statistics rows to import for one sensor.
+
+    The sum is the change of the state since it was at the base.
+    """
     convert = None
     if metric is Metric.AREA and unit != NATIVE_UNITS[metric]:
         convert = AreaConverter.converter_factory(NATIVE_UNITS[metric], unit)
@@ -205,7 +247,7 @@ def _build_statistics(
         value = status.value(areas, metric)
         if convert is not None:
             value = convert(value)
-        rows.append(StatisticData(start=start, mean=value, min=value, max=value))
+        rows.append(StatisticData(start=start, state=value, sum=value - base))
     return rows
 
 
@@ -222,6 +264,29 @@ async def async_backfill_statistics(
     if not await recorder.async_db_ready:
         return
 
+    compiled = asyncio.Event()
+
+    @callback
+    def _compiled(_: Event) -> None:
+        compiled.set()
+
+    unsubscribe = hass.bus.async_listen(
+        EVENT_RECORDER_5MIN_STATISTICS_GENERATED, _compiled
+    )
+    try:
+        await _async_backfill(hass, coordinator, recorder, targets, compiled)
+    finally:
+        unsubscribe()
+
+
+async def _async_backfill(
+    hass: HomeAssistant,
+    coordinator: DeepStateMapCoordinator,
+    recorder: Recorder,
+    targets: dict[str, tuple[TerritoryStatus, Metric]],
+    compiled: asyncio.Event,
+) -> None:
+    """Import the history into the statistics of the sensors that lack it."""
     # The recorder compiles the current hour itself from the entity's state.
     current_hour = dt_util.utcnow().replace(minute=0, second=0, microsecond=0)
     by_hour: dict[datetime, HistoryRecord] = {}
@@ -242,7 +307,7 @@ async def async_backfill_statistics(
         set(targets),
         "hour",
         None,
-        {"mean"},
+        {"sum"},
     )
     pending = {
         statistic_id: target
@@ -253,19 +318,7 @@ async def async_backfill_statistics(
         LOGGER.debug("Historical statistics are already backfilled")
         return
 
-    earliest = await recorder.async_add_executor_job(
-        _earliest_rows, hass, first_start, set(pending)
-    )
-    cutoffs = {
-        statistic_id: min(
-            current_hour, dt_util.utc_from_timestamp(earliest[statistic_id]["start"])
-        )
-        if statistic_id in earliest
-        else current_hour
-        for statistic_id in pending
-    }
-    latest_cutoff = max(cutoffs.values())
-    records = [record for start, record in by_hour.items() if start < latest_cutoff]
+    records = list(by_hour.values())
 
     store = areas_store(hass)
     cache: AreasCache = await store.async_load() or {}
@@ -293,6 +346,12 @@ async def async_backfill_statistics(
         # progress; otherwise save now.
         await store.async_save(cache)
 
+    # Fetching takes long enough the first time for the recorder to have
+    # compiled the new sensors by now, most of the time.
+    earliest = await _async_wait_for_statistics(
+        hass, recorder, compiled, first_start, set(pending)
+    )
+
     hourly: list[tuple[datetime, list[Area]]] = []
     for record in records:
         if areas := cache.get(str(record.id)):
@@ -305,15 +364,28 @@ async def async_backfill_statistics(
     )
     imported = 0
     for statistic_id, (status, metric) in pending.items():
+        anchor = earliest[statistic_id]
+        if (state := anchor.get("state")) is None or (
+            total := anchor.get("sum")
+        ) is None:
+            LOGGER.warning(
+                "Not backfilling %s: its statistics have no sum (recorded with an "
+                "older version?); delete them to have the history imported",
+                statistic_id,
+            )
+            continue
+        cutoff = min(current_hour, dt_util.utc_from_timestamp(anchor["start"]))
         unit = _statistics_unit(hass, statistic_id, metric, metadata)
-        rows = _build_statistics(status, metric, unit, hourly, cutoffs[statistic_id])
+        rows = _build_statistics(
+            status, metric, unit, hourly, cutoff, base=state - total
+        )
         if not rows:
             continue
         async_import_statistics(
             hass,
             StatisticMetaData(
-                mean_type=StatisticMeanType.ARITHMETIC,
-                has_sum=False,
+                mean_type=StatisticMeanType.NONE,
+                has_sum=True,
                 name=None,
                 source=RECORDER_DOMAIN,
                 statistic_id=statistic_id,

@@ -35,15 +35,32 @@ To refresh on demand, call the `homeassistant.update_entity` action on any of th
 
 ## Historical data
 
-When the integration is set up, it imports every earlier version of the map, back to April 2022, into the long-term statistics of all area and share sensors. History graphs and statistics cards therefore cover the whole war right away.
+When the integration is set up, it imports every earlier version of the map, back to April 2022, into the long-term statistics of all area and share sensors. Statistics cards therefore cover the whole war right away.
 
 - The import runs in the background after setup and needs the [recorder](https://www.home-assistant.io/integrations/recorder/) (part of `default_config`). Without the recorder, it is skipped.
 - Each version is stored at the hour it was published. When several versions were published in the same hour, the last one is used. The current hour and later are left to the recorder, which records them from the sensors as usual.
 - The area data of each version is a separate request, about 1,800 in all. The first import therefore takes a few minutes, with 4 requests at a time. The responses are cached in `.storage/deepstatemap.areas` (about 1 MB). If the import is interrupted, for example by a restart or a network error, it resumes from the cache at the next setup.
+- The import waits for the recorder to compile the sensors' statistics for the first time, which happens every 5 minutes. The imported values of `change` then continue seamlessly into what the recorder records.
 - The import is done once. After that, a restart or reload only checks the database to confirm the history is in place.
 - Disabled sensors are skipped. If you enable one later, reload the integration to backfill it. This reads from the cache and makes no new requests.
 - If you have changed a sensor's area unit, the history is imported in that unit.
 - Removing the integration deletes the cache.
+
+The area and share sensors have the `total` state class. Their statistics keep the value (`state`) and how much it changed (`change`), but not the mean, minimum or maximum. For example, this card shows the change in occupied territory per week:
+
+```yaml
+type: statistics-graph
+title: Change in occupied territory
+entities:
+  - sensor.deepstatemap_total_occupied_area
+period: week
+days_to_show: 365
+stat_types:
+  - change
+chart_type: bar
+```
+
+To plot the value itself, use `stat_types: [state]` with `chart_type: line`.
 
 ## Installation
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -19,6 +19,7 @@ from homeassistant.components.recorder.statistics import (
     statistics_during_period,
     validate_statistics,
 )
+from homeassistant.components.recorder.tasks import StatisticsTask
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -68,19 +69,30 @@ def no_retry_delay() -> Generator[None]:
         yield
 
 
+async def _compile_and_wait(hass: HomeAssistant, start: datetime) -> None:
+    """Compile the statistics of a 5-minute period, then wait for the backfill.
+
+    The backfill waits for the recorder to have compiled every sensor once.
+    """
+    await hass.async_block_till_done()
+    await async_wait_recording_done(hass)
+    get_instance(hass).queue_task(StatisticsTask(start, True))
+    await async_wait_recording_done(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await async_wait_recording_done(hass)
+
+
 async def _setup(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     """Set up the entry (adding it first if needed) and wait for the backfill."""
     if hass.config_entries.async_get_entry(entry.entry_id) is None:
         entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done(wait_background_tasks=True)
-    await async_wait_recording_done(hass)
+    await _compile_and_wait(hass, NOW)
 
 
 async def _reload(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     assert await hass.config_entries.async_reload(entry.entry_id)
-    await hass.async_block_till_done(wait_background_tasks=True)
-    await async_wait_recording_done(hass)
+    await _compile_and_wait(hass, NOW + timedelta(minutes=5))
 
 
 async def _statistics(
@@ -94,12 +106,20 @@ async def _statistics(
         set(statistic_ids),
         "hour",
         None,
-        {"mean", "min", "max"},
+        {"state", "sum"},
     )
 
 
 def _starts(rows: list[dict[str, Any]]) -> list[datetime]:
     return [datetime.fromtimestamp(row["start"], UTC) for row in rows]
+
+
+def _states(rows: list[dict[str, Any]]) -> list[float]:
+    return [row["state"] for row in rows]
+
+
+def _sums(rows: list[dict[str, Any]]) -> list[float]:
+    return [round(row["sum"], 3) for row in rows]
 
 
 def _requested(mock_areas: AsyncMock) -> list[int]:
@@ -132,15 +152,24 @@ async def test_backfill(
 
     liberated = stats[LIBERATED]
     assert _starts(liberated) == STARTS
-    assert [row["mean"] for row in liberated] == [41100, 41200, 41479.22]
-    assert [row["min"] for row in liberated] == [41100, 41200, 41479.22]
-    assert [row["max"] for row in liberated] == [41100, 41200, 41479.22]
-    assert [row["mean"] for row in stats[LIBERATED_SHARE]] == [6.808, 6.825, 6.871]
-    assert [row["mean"] for row in stats[OTHER_COUNTRIES]] == [139991.51] * 3
+    assert _states(liberated) == [41100, 41200, 41479.22]
+    # The recorder's sum starts at 0 at the state it first saw (the current
+    # one), and the history is imported relative to it.
+    assert _sums(liberated) == [-379.22, -279.22, 0]
+    assert _states(stats[LIBERATED_SHARE]) == [6.808, 6.825, 6.871]
+    assert _sums(stats[LIBERATED_SHARE]) == [-0.063, -0.046, 0]
+    assert _states(stats[OTHER_COUNTRIES]) == [139991.51] * 3
+    assert _sums(stats[OTHER_COUNTRIES]) == [0] * 3
+
+    # The recorder carries on from the imported history.
+    hourly_end = NOW + timedelta(minutes=55)
+    do_adhoc_statistics(hass, start=hourly_end)
+    await async_wait_recording_done(hass)
+    liberated = (await _statistics(hass, LIBERATED))[LIBERATED]
+    assert _starts(liberated) == [*STARTS, NOW]
+    assert _sums(liberated) == [-379.22, -279.22, 0, 0]
 
     # Imported metadata matches what the sensor recorder expects.
-    do_adhoc_statistics(hass, start=NOW)
-    await async_wait_recording_done(hass)
     issues = await get_instance(hass).async_add_executor_job(validate_statistics, hass)
     assert not any(issues.values())
 
@@ -156,7 +185,8 @@ async def test_missing_layer_is_zero(
     del history[1]  # Version 1 has no "other territories" layers.
     await _setup(hass, mock_config_entry)
     other = (await _statistics(hass, OTHER_COUNTRIES))[OTHER_COUNTRIES]
-    assert [row["mean"] for row in other] == [0, 139991.51, 139991.51]
+    assert _states(other) == [0, 139991.51, 139991.51]
+    assert _sums(other) == [-139991.51, 0, 0]
 
 
 async def test_backfill_before_existing_statistics(
@@ -166,7 +196,10 @@ async def test_backfill_before_existing_statistics(
     mock_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test only history older than the recorded statistics is imported."""
+    """Test only history older than the recorded statistics is imported.
+
+    The imported sums continue into the sums already recorded.
+    """
     mock_config_entry.add_to_hass(hass)
     entity_registry.async_get_or_create(
         "sensor",
@@ -178,15 +211,15 @@ async def test_backfill_before_existing_statistics(
     async_import_statistics(
         hass,
         StatisticMetaData(
-            mean_type=StatisticMeanType.ARITHMETIC,
-            has_sum=False,
+            mean_type=StatisticMeanType.NONE,
+            has_sum=True,
             name=None,
             source="recorder",
             statistic_id=LIBERATED,
             unit_class="area",
             unit_of_measurement="km²",
         ),
-        [{"start": STARTS[2], "mean": 1, "min": 1, "max": 1}],
+        [{"start": STARTS[2], "state": 41300, "sum": 5}],
     )
     await async_wait_recording_done(hass)
 
@@ -194,7 +227,8 @@ async def test_backfill_before_existing_statistics(
 
     liberated = (await _statistics(hass, LIBERATED))[LIBERATED]
     assert _starts(liberated) == STARTS
-    assert [row["mean"] for row in liberated] == [41100, 41200, 1]
+    assert _states(liberated) == [41100, 41200, 41300]
+    assert _sums(liberated) == [-195, -95, 5]
 
 
 async def test_backfill_runs_once(
@@ -213,7 +247,7 @@ async def test_backfill_runs_once(
     assert _requested(mock_api) == [4]  # The coordinator's first refresh.
 
     liberated = (await _statistics(hass, LIBERATED))[LIBERATED]
-    assert [row["mean"] for row in liberated] == [41100, 41200, 41479.22]
+    assert _states(liberated) == [41100, 41200, 41479.22]
 
 
 async def test_backfill_enabled_later(
@@ -243,7 +277,7 @@ async def test_backfill_enabled_later(
     assert _requested(mock_api) == [4]
 
     liberated = (await _statistics(hass, LIBERATED))[LIBERATED]
-    assert [row["mean"] for row in liberated] == [41100, 41200, 41479.22]
+    assert _states(liberated) == [41100, 41200, 41479.22]
 
 
 async def test_backfill_resumes(
@@ -274,7 +308,7 @@ async def test_backfill_resumes(
     # Only what is still missing is requested.
     assert _requested(mock_api) == [4, 3]
     liberated = (await _statistics(hass, LIBERATED))[LIBERATED]
-    assert [row["mean"] for row in liberated] == [41100, 41200, 41479.22]
+    assert _states(liberated) == [41100, 41200, 41479.22]
 
 
 async def test_backfill_converts_units(
@@ -300,7 +334,8 @@ async def test_backfill_converts_units(
     assert hass.states.get(LIBERATED).attributes["unit_of_measurement"] == "mi²"
 
     liberated = (await _statistics(hass, LIBERATED))[LIBERATED]
-    assert [round(row["mean"], 1) for row in liberated] == [15868.8, 15907.4, 16015.2]
+    assert [round(row["state"], 1) for row in liberated] == [15868.8, 15907.4, 16015.2]
+    assert [round(row["sum"], 1) for row in liberated] == [-146.4, -107.8, 0]
 
 
 async def test_new_version_in_current_hour(
@@ -317,6 +352,7 @@ async def test_new_version_in_current_hour(
     await _setup(hass, mock_config_entry)
     liberated = (await _statistics(hass, LIBERATED))[LIBERATED]
     assert _starts(liberated) == STARTS
+    assert _sums(liberated) == [-8900, -8800, -8520.78]
     assert hass.states.get(LIBERATED).state == "50000.0"
 
 

@@ -109,7 +109,7 @@ async def test_sensors(
     state = hass.states.get("sensor.deepstatemap_liberated_area")
     assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "km²"
     assert state.attributes["device_class"] == "area"
-    assert state.attributes["state_class"] == "measurement"
+    assert state.attributes["state_class"] == "total"
     assert state.attributes[ATTR_ATTRIBUTION] == ATTRIBUTION
     state = hass.states.get("sensor.deepstatemap_liberated_share")
     assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "%"
