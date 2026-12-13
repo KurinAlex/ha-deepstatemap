@@ -1,0 +1,88 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "description": "Додати територіальний стан російсько-української війни з DeepStateMap (deepstatemap.live): площу та частку території України, що окупована, звільнена або має невідомий статус. Оновлення мапи перевіряються кожні 15 хвилин, а вся її історія з квітня 2022 року імпортується в статистику сенсорів."
+      }
+    },
+    "error": {
+      "cannot_connect": "Не вдалося підключитися",
+      "invalid_response": "API повернув неочікувану відповідь.",
+      "unknown": "Неочікувана помилка"
+    },
+    "abort": {
+      "single_instance_allowed": "Вже налаштовано. Можливе лише одне налаштування."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "last_update": {
+        "name": "Останнє оновлення мапи",
+        "state_attributes": {
+          "record_id": {
+            "name": "ID версії мапи"
+          },
+          "description": {
+            "name": "Опис"
+          },
+          "description_en": {
+            "name": "Опис (англійською)"
+          }
+        }
+      },
+      "occupied_area": {
+        "name": "Окуповано після 24.02.2022: площа"
+      },
+      "occupied_percent": {
+        "name": "Окуповано після 24.02.2022: частка"
+      },
+      "occupied_before_invasion_area": {
+        "name": "Окуповано до 24.02.2022: площа"
+      },
+      "occupied_before_invasion_percent": {
+        "name": "Окуповано до 24.02.2022: частка"
+      },
+      "occupied_total_area": {
+        "name": "Окуповано загалом: площа"
+      },
+      "occupied_total_percent": {
+        "name": "Окуповано загалом: частка"
+      },
+      "liberated_area": {
+        "name": "Звільнено: площа"
+      },
+      "liberated_percent": {
+        "name": "Звільнено: частка"
+      },
+      "unknown_area": {
+        "name": "Статус невідомий: площа"
+      },
+      "unknown_percent": {
+        "name": "Статус невідомий: частка"
+      },
+      "occupied_other_countries_area": {
+        "name": "Окуповано в інших країнах: площа"
+      },
+      "occupied_other_countries_percent": {
+        "name": "Окуповано в інших країнах: частка"
+      },
+      "ukrainian_held_russia_area": {
+        "name": "Під контролем України в росії: площа"
+      },
+      "ukrainian_held_russia_percent": {
+        "name": "Під контролем України в росії: частка"
+      },
+      "unknown_russia_area": {
+        "name": "Статус невідомий в росії: площа"
+      },
+      "unknown_russia_percent": {
+        "name": "Статус невідомий в росії: частка"
+      }
+    }
+  },
+  "exceptions": {
+    "update_failed": {
+      "message": "Помилка отримання даних з DeepStateMap: {error}"
+    }
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "entity": {
+    "sensor": {
+      "last_update": {
+        "default": "mdi:map-clock"
+      },
+      "occupied_area": {
+        "default": "mdi:map-minus"
+      },
+      "occupied_percent": {
+        "default": "mdi:map-minus"
+      },
+      "occupied_before_invasion_area": {
+        "default": "mdi:map-minus"
+      },
+      "occupied_before_invasion_percent": {
+        "default": "mdi:map-minus"
+      },
+      "occupied_total_area": {
+        "default": "mdi:map-minus"
+      },
+      "occupied_total_percent": {
+        "default": "mdi:map-minus"
+      },
+      "liberated_area": {
+        "default": "mdi:map-check"
+      },
+      "liberated_percent": {
+        "default": "mdi:map-check"
+      },
+      "unknown_area": {
+        "default": "mdi:map-marker-question"
+      },
+      "unknown_percent": {
+        "default": "mdi:map-marker-question"
+      },
+      "occupied_other_countries_area": {
+        "default": "mdi:earth"
+      },
+      "occupied_other_countries_percent": {
+        "default": "mdi:earth"
+      },
+      "ukrainian_held_russia_area": {
+        "default": "mdi:map-plus"
+      },
+      "ukrainian_held_russia_percent": {
+        "default": "mdi:map-plus"
+      },
+      "unknown_russia_area": {
+        "default": "mdi:map-marker-question-outline"
+      },
+      "unknown_russia_percent": {
+        "default": "mdi:map-marker-question-outline"
+      }
+    }
+  }
+}

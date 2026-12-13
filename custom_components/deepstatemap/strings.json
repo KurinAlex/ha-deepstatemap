@@ -1,0 +1,88 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "description": "Add the territorial status of the Russian-Ukrainian war from DeepStateMap (deepstatemap.live): the area and the share of Ukraine's territory that is occupied, liberated or of unknown status. The map is checked for updates every 15 minutes, and its full history since April 2022 is imported into the sensors' statistics."
+      }
+    },
+    "error": {
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "invalid_response": "The API returned an unexpected response.",
+      "unknown": "[%key:common::config_flow::error::unknown%]"
+    },
+    "abort": {
+      "single_instance_allowed": "[%key:common::config_flow::abort::single_instance_allowed%]"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "last_update": {
+        "name": "Last map update",
+        "state_attributes": {
+          "record_id": {
+            "name": "Map version ID"
+          },
+          "description": {
+            "name": "Description"
+          },
+          "description_en": {
+            "name": "Description (English)"
+          }
+        }
+      },
+      "occupied_area": {
+        "name": "Occupied after 24.02.2022 area"
+      },
+      "occupied_percent": {
+        "name": "Occupied after 24.02.2022 share"
+      },
+      "occupied_before_invasion_area": {
+        "name": "Occupied before 24.02.2022 area"
+      },
+      "occupied_before_invasion_percent": {
+        "name": "Occupied before 24.02.2022 share"
+      },
+      "occupied_total_area": {
+        "name": "Total occupied area"
+      },
+      "occupied_total_percent": {
+        "name": "Total occupied share"
+      },
+      "liberated_area": {
+        "name": "Liberated area"
+      },
+      "liberated_percent": {
+        "name": "Liberated share"
+      },
+      "unknown_area": {
+        "name": "Unknown status area"
+      },
+      "unknown_percent": {
+        "name": "Unknown status share"
+      },
+      "occupied_other_countries_area": {
+        "name": "Occupied in other countries area"
+      },
+      "occupied_other_countries_percent": {
+        "name": "Occupied in other countries share"
+      },
+      "ukrainian_held_russia_area": {
+        "name": "Ukrainian-held in Russia area"
+      },
+      "ukrainian_held_russia_percent": {
+        "name": "Ukrainian-held in Russia share"
+      },
+      "unknown_russia_area": {
+        "name": "Unknown status in Russia area"
+      },
+      "unknown_russia_percent": {
+        "name": "Unknown status in Russia share"
+      }
+    }
+  },
+  "exceptions": {
+    "update_failed": {
+      "message": "Error fetching data from DeepStateMap: {error}"
+    }
+  }
+}
